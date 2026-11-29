@@ -88,6 +88,10 @@ open class DsuInstallationHandler(
             dynIntent.flags += Intent.FLAG_ACTIVITY_NEW_TASK
             dynIntent.action = DSU_START_INSTALL_ACTION
             dynIntent.data = fileUri
+            // Third-party file managers (eg. Material Files) return uris
+            // backed by their own content providers; without propagating
+            // the read grant the DSU app cannot open the selected file.
+            dynIntent.flags += Intent.FLAG_GRANT_READ_URI_PERMISSION
             dynIntent.putExtra("KEY_USERDATA_SIZE", userdataSize)
             dynIntent.putExtra("KEY_SYSTEM_SIZE", length)
 

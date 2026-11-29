@@ -35,6 +35,12 @@ object FilePicker {
         "com.google.android.documentsui",
         "com.android.filemanager",
         "com.miui.filemanager",
+        // Material Files (github.com/zhanghai/MaterialFiles): its
+        // FileListActivity handles OPEN_DOCUMENT/GET_CONTENT/CREATE_DOCUMENT
+        // and returns persistable FileProvider uris. It doesn't implement
+        // OPEN_DOCUMENT_TREE, so that candidate is simply skipped by the
+        // resolve check in the tree chain.
+        "me.zhanghai.android.files",
     )
 
     fun gsiFileTypes(): Array<String> {

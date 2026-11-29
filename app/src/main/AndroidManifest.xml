@@ -38,6 +38,7 @@
         <package android:name="com.google.android.documentsui" />
         <package android:name="com.android.filemanager" />
         <package android:name="com.miui.filemanager" />
+        <package android:name="me.zhanghai.android.files" />
         <package android:name="com.android.dynsystem" />
     </queries>
 

@@ -164,6 +164,12 @@ class StorageManager(
     }
 
     private fun isPathWrong(uri: Uri): Boolean {
-        return uri.path.toString().contains("msf:")
+        val path = uri.path ?: return true
+        // MIUI's file manager returns "msf:" uris, and third-party file
+        // managers (eg. Material Files) or MediaStore pickers return uris
+        // backed by their own providers without a SAF "/document/"
+        // segment. None of them can be converted to a real path nor read
+        // by other processes, so copy the file into the app workspace.
+        return path.contains("msf:") || !path.contains("/document/")
     }
 }
