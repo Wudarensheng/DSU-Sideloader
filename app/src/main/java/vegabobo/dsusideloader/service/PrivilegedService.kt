@@ -14,6 +14,7 @@ import android.os.image.IDynamicSystemService
 import android.os.storage.IStorageManager
 import android.os.storage.VolumeInfo
 import android.util.Log
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import vegabobo.dsusideloader.BuildConfig
@@ -120,6 +121,25 @@ class PrivilegedService : IPrivilegedService.Stub() {
     override fun grantPermission(permissionName: String?) {
         requiresPackageManager()
         PACKAGE_MANAGER!!.grantRuntimePermission(BuildConfig.APPLICATION_ID, permissionName, 0)
+    }
+
+    //
+    // Shell (executed with the daemon's privileges: root/shell/system)
+    //
+
+    override fun exec(cmd: String?) {
+        if (cmd.isNullOrEmpty()) {
+            return
+        }
+        try {
+            val process = Runtime.getRuntime().exec(arrayOf("/system/bin/sh", "-c", cmd))
+            if (!process.waitFor(15, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                Log.w(BuildConfig.APPLICATION_ID, "exec timed out: $cmd")
+            }
+        } catch (e: Throwable) {
+            Log.w(BuildConfig.APPLICATION_ID, "exec failed ($cmd): ${e.message}")
+        }
     }
 
     //

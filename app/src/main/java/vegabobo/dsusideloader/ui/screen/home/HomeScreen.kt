@@ -85,7 +85,7 @@ fun Home(
                         )
 
                     AdditionalCardState.SETUP_STORAGE ->
-                        SetupStorage { homeViewModel.takeUriPermission(it) }
+                        SetupStorage(onGrantClicked = { homeViewModel.onSetupStorageClicked() })
 
                     AdditionalCardState.UNAVAIABLE_STORAGE ->
                         StorageWarningCard(

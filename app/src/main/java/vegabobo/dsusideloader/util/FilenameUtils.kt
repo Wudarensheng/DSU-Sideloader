@@ -37,6 +37,12 @@ class FilenameUtils {
          */
         fun getFilePath(uri: Uri, addQuotes: Boolean = false): String {
             val input = uri.path ?: uri.toString()
+            // The app workspace (/sdcard/gsi/ds) uses plain file uris:
+            // their path already is the real path, only the historical
+            // "file://" prefix has to be restored for the install script.
+            if (uri.scheme == "file") {
+                return quoteIfNeeded("file://$input", addQuotes)
+            }
             val documentSplit = input.split("/document/")
             if (documentSplit.size < 2) {
                 return quoteIfNeeded(input, addQuotes)

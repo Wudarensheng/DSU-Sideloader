@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import vegabobo.dsusideloader.BuildConfig
 import vegabobo.dsusideloader.core.BaseViewModel
 import vegabobo.dsusideloader.core.StorageManager
@@ -100,6 +102,17 @@ class HomeViewModel @Inject constructor(
     //
 
     init {
+        // Hardcoded workspace /sdcard/gsi/ds: obtain "All files access"
+        // silently as soon as the privileged channel (root/shizuku/system)
+        // is up, then re-run the startup checks.
+        grantAllFilesAccess {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (storageManager.isStorageReady()) {
+                    initialChecks()
+                }
+            }
+        }
+
         // Check if a DSU is already installed
         // Root-only because MANAGE_DYNAMIC_SYSTEM is required
         if (session.isRoot()) {
@@ -128,8 +141,9 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            val result = readStringPref(AppPrefs.SAF_PATH)
-            if (!storageManager.arePermissionsGrantedToFolder(result)) {
+            if (!withContext(Dispatchers.IO) { storageManager.isStorageReady() }) {
+                // Workspace /sdcard/gsi/ds unusable: the privileged
+                // all-files grant hasn't happened (yet), show the card.
                 updateAdditionalCardState(AdditionalCardState.SETUP_STORAGE)
                 return@launch
             }
@@ -460,21 +474,57 @@ class HomeViewModel @Inject constructor(
     // File selection
     //
 
-    fun takeUriPermission(uri: Uri) {
-        // Some file managers return uris which don't support persistable
-        // permissions (or plain invalid uris); never crash on them.
+    //
+    // Storage setup (hardcoded workspace /sdcard/gsi/ds)
+    //
+
+    /**
+     * Grants "All files access" to the app through the privileged
+     * service: pm-style permission grant plus the appops side of the
+     * permission (both are needed on Android 11+). Nothing here ever
+     * throws; failures just leave the SETUP_STORAGE card on screen.
+     */
+    private fun grantAllFilesAccess(onDone: () -> Unit = {}) {
+        PrivilegedProvider.run(
+            onFail = { Log.w(tag, "No privileged channel: all files access not auto-granted") },
+            onFinished = onDone,
+        ) {
+            runCatching {
+                grantPermission("android.permission.MANAGE_EXTERNAL_STORAGE")
+            }.onFailure { Log.w(tag, "grantPermission(all files) failed: ${it.message}") }
+            runCatching {
+                exec("appops set ${BuildConfig.APPLICATION_ID} MANAGE_EXTERNAL_STORAGE allow")
+            }.onFailure { Log.w(tag, "appops(all files) failed: ${it.message}") }
+        }
+    }
+
+    fun onSetupStorageClicked() {
+        grantAllFilesAccess {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (storageManager.isStorageReady()) {
+                    initialChecks()
+                } else {
+                    openAllFilesSettingsPage()
+                }
+            }
+        }
+    }
+
+    private fun openAllFilesSettingsPage() {
+        // Android 10 works through requestLegacyExternalStorage; the
+        // settings page only exists on Android 11+.
+        if (Build.VERSION.SDK_INT < 30) {
+            return
+        }
         runCatching {
-            application.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            application.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${BuildConfig.APPLICATION_ID}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }.onFailure {
-            Log.w(tag, "Unable to persist uri permission for $uri: ${it.message}")
-        }
-        viewModelScope.launch {
-            if (storageManager.arePermissionsGrantedToFolder(uri.toString())) {
-                updateStringPref(AppPrefs.SAF_PATH, uri.toString()) { initialChecks() }
-            }
+            Log.w(tag, "Unable to open all-files-access settings page: ${it.message}")
         }
     }
 

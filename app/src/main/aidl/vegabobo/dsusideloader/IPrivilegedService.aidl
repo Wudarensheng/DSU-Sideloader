@@ -15,6 +15,7 @@ interface IPrivilegedService {
 
     // Package Manager
     void grantPermission(String permission) = 2001;
+    void exec(String cmd) = 2002;
 
     // Storage Manager
     List<VolumeInfo> getVolumes() = 3001;

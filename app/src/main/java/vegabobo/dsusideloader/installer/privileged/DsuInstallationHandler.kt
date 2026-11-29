@@ -2,13 +2,17 @@ package vegabobo.dsusideloader.installer.privileged
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.storage.VolumeInfo
 import android.util.Log
+import androidx.core.content.FileProvider
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import vegabobo.dsusideloader.BuildConfig
 import vegabobo.dsusideloader.model.Session
 import vegabobo.dsusideloader.service.PrivilegedProvider
 
@@ -63,6 +67,31 @@ open class DsuInstallationHandler(
         }
     }
 
+    /**
+     * The hardcoded workspace (/sdcard/gsi/ds) yields plain file:// uris.
+     * External processes cannot open those paths on their own (scoped
+     * storage applies to them regardless of our all-files grant), so
+     * convert them to a FileProvider uri owned by this app — combined with
+     * FLAG_GRANT_READ_URI_PERMISSION the DSU app reads it through us,
+     * exactly like it reads third-party picker uris.
+     */
+    private fun shareableFileUri(uri: Uri): Uri {
+        if (uri.scheme != "file") {
+            return uri
+        }
+        val file = uri.path?.let { File(it) } ?: return uri
+        return runCatching {
+            FileProvider.getUriForFile(
+                context,
+                "${BuildConfig.APPLICATION_ID}.provider",
+                file,
+            )
+        }.getOrElse {
+            Log.w(tag, "FileProvider refused ${file.absolutePath}: ${it.message}")
+            uri
+        }
+    }
+
     private fun forwardInstallationToDSU() {
         if (!isDsuInterfaceAvailable()) {
             Log.e(tag, "$DSU_PACKAGE is missing or disabled on this system")
@@ -87,7 +116,7 @@ open class DsuInstallationHandler(
             dynIntent.setClassName(DSU_PACKAGE, DSU_VERIFICATION_ACTIVITY)
             dynIntent.flags += Intent.FLAG_ACTIVITY_NEW_TASK
             dynIntent.action = DSU_START_INSTALL_ACTION
-            dynIntent.data = fileUri
+            dynIntent.data = shareableFileUri(fileUri)
             // Third-party file managers (eg. Material Files) return uris
             // backed by their own content providers; without propagating
             // the read grant the DSU app cannot open the selected file.

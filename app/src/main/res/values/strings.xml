@@ -10,7 +10,7 @@
     <string name="device_unsupported_description">Your device does not support dynamic partitions (DSU requires dynamic partitions).</string>
 
     <string name="setup_storage">Setup storage</string>
-    <string name="setup_storage_description">You need to select a folder to be used as application storage (required to store temporary files).\n\nPlease select or create a new folder and allow access to it.</string>
+    <string name="setup_storage_description">The app now uses a fixed workspace folder: /sdcard/gsi/ds (no folder picking). \"All files access\" is granted automatically through Root/Shizuku/System.\n\nIf it stays unavailable, tap the button to retry or grant it manually:\nadb shell appops set vegabobo.dsusideloader MANAGE_EXTERNAL_STORAGE allow</string>
     <string name="setup">Setup</string>
 
     <string name="storage_warning">Storage warning</string>

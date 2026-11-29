@@ -1,115 +1,102 @@
 package vegabobo.dsusideloader.core
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import androidx.core.net.toUri
+import android.os.Environment
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import org.apache.commons.compress.utils.IOUtils
-import vegabobo.dsusideloader.preferences.AppPrefs
-import vegabobo.dsusideloader.util.DataStoreUtils
 import vegabobo.dsusideloader.util.FilenameUtils
 
+/**
+ * Application storage, now hardcoded to /sdcard/gsi/ds.
+ *
+ * Previously the user had to pick a folder through SAF (a DocumentsUI
+ * dependency, one more interface that custom ROMs may not have). Now the
+ * workspace is a fixed directory and the app grants itself "All files
+ * access" through the privileged service (root/shizuku/system), so every
+ * file operation is plain java.io on a real path:
+ *
+ *   /sdcard/gsi/ds (Environment.getExternalStorageDirectory()/gsi/ds)
+ *
+ * The GSI tooling convention of keeping images under /sdcard/gsi/ is
+ * kept, with a private "ds" (DSU Sideloader) subfolder. If no privileged
+ * channel exists (pure ADB mode), HomeViewModel asks the user to grant
+ * the permission (settings page or adb command hint), and the very same
+ * workspace is then usable.
+ */
 class StorageManager(
     private val appContext: Context,
-    private val preferences: DataStore<Preferences>,
+    preferences: DataStore<Preferences>,
 ) {
 
-    object Constants {
-        const val WORKSPACE_FOLDER = "workspace_dsuhelper"
+    companion object {
+        private const val GSI_FOLDER = "gsi"
+        private const val WORKSPACE_FOLDER = "ds"
+
+        fun workspaceDir(): File {
+            return File(Environment.getExternalStorageDirectory(), "$GSI_FOLDER/$WORKSPACE_FOLDER")
+        }
     }
 
-    private var rwPathAllowedByUser: String = ""
-    private lateinit var workspaceFolder: DocumentFile
+    private val tag = "StorageManager"
 
-    init {
-        val coroutineScope = CoroutineScope(Dispatchers.IO)
-        coroutineScope.launch {
-            DataStoreUtils.readStringPref(preferences, AppPrefs.SAF_PATH, "") {
-                arePermissionsGrantedToFolder(it)
+    /**
+     * Ensures the hardcoded workspace exists and is readable/writable.
+     * Replaces the old persisted-URI (SAF) permission probing.
+     */
+    fun isStorageReady(): Boolean {
+        val dir = workspaceDir()
+        return runCatching {
+            if (!dir.isDirectory && !dir.mkdirs()) {
+                return false
             }
-        }
-    }
-
-    fun arePermissionsGrantedToFolder(path: String): Boolean {
-        val foldersUriPermissions = appContext.contentResolver.persistedUriPermissions
-        for (folder in foldersUriPermissions) {
-            val persistedUriString = folder.uri.toString()
-            if (path == persistedUriString) {
-                // If folder with granted permissions doesn't exists
-                // (eg. user deleted folder, or apk data restored externally from a backup)
-                // then, we should ask user to grant permissions to a folder again
-                if (!DocumentFile.fromTreeUri(appContext, folder.uri)!!.exists()) {
-                    return false
-                }
-
-                // check if uri has r/w permission
-                if (folder.isWritePermission && folder.isReadPermission) {
-                    rwPathAllowedByUser = path
-                    return true
-                }
-            } else {
-                // if we have permission in some folder we don't need to, permission to it will be revoked
-                appContext.revokeUriPermission(
-                    folder.uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
+            if (!dir.canRead() || !dir.canWrite()) {
+                return false
             }
+            val probe = File(dir, ".dsuhelper_probe")
+            probe.writeBytes(byteArrayOf(0))
+            probe.delete()
+            true
+        }.getOrElse {
+            Log.w(tag, "Workspace ${dir.absolutePath} unusable: ${it.message}")
+            false
         }
-        return false
-    }
-
-    // Create/obtains a subfolder localized in path selected by user
-    // this path will be used to store images that will be utilized by DSU
-    @Throws(Exception::class)
-    private fun getWorkspaceFolder(): DocumentFile {
-        if (this::workspaceFolder.isInitialized && workspaceFolder.canRead()) {
-            return workspaceFolder
-        }
-
-        if (rwPathAllowedByUser.isEmpty()) {
-            throw Exception("Allowed path by user is empty, ask user to allow storage permission again.")
-        }
-
-        val writeableDir =
-            DocumentFile.fromTreeUri(appContext, rwPathAllowedByUser.toUri())
-                ?: throw Exception("Workspace folder cannot be null.")
-
-        workspaceFolder = writeableDir.findFile(Constants.WORKSPACE_FOLDER)
-            ?: writeableDir.createDirectory(Constants.WORKSPACE_FOLDER)!!
-
-        return workspaceFolder
     }
 
     fun cleanWorkspaceFolder(deleteAlsoGzFile: Boolean) {
-        for (file in getWorkspaceFolder().listFiles()) {
-            if (deleteAlsoGzFile || !file.name.toString().endsWith("gz")) {
-                file.delete()
+        val files = workspaceDir().listFiles() ?: return
+        for (file in files) {
+            if (deleteAlsoGzFile || !file.name.endsWith("gz")) {
+                runCatching { file.delete() }
+                    .onFailure { Log.w(tag, "Unable to delete ${file.name}: ${it.message}") }
             }
         }
     }
 
-    private fun copyFileToSafFolder(inputFile: Uri): Uri {
-        val clone: DocumentFile = createDocumentFile(getFilenameFromUri(inputFile))
-        IOUtils.copy(openInputStream(inputFile), openOutputStream(clone.uri))
-        return clone.uri
+    fun createWorkspaceFile(filename: String): File {
+        val dir = workspaceDir()
+        if (!dir.isDirectory && !dir.mkdirs()) {
+            throw IOException("Unable to create workspace directory: ${dir.absolutePath}")
+        }
+        return File(dir, filename)
+    }
+
+    private fun copyToWorkspace(inputFile: Uri): Uri {
+        val target = createWorkspaceFile(getFilenameFromUri(inputFile))
+        IOUtils.copy(openInputStream(inputFile), openOutputStream(Uri.fromFile(target)))
+        return Uri.fromFile(target)
     }
 
     fun writeStringToFile(content: String, filename: String): String {
-        val file = createDocumentFile(filename)
-        val outputStream = openOutputStream(file.uri)
-        outputStream.write(content.toByteArray())
-        outputStream.close()
-        return FilenameUtils.getFilePath(file.uri, false).replace("file://", "")
+        val file = createWorkspaceFile(filename)
+        file.writeBytes(content.toByteArray())
+        return file.absolutePath
     }
 
     fun writeStringToExternalFileDir(content: String, filename: String): String {
@@ -125,7 +112,8 @@ class StorageManager(
     }
 
     fun writeStringToUri(content: String, uri: Uri): String {
-        val outputStream = appContext.contentResolver.openOutputStream(uri)!!
+        val outputStream = appContext.contentResolver.openOutputStream(uri)
+            ?: throw IOException("Unable to open output stream for $uri")
         outputStream.write(content.toByteArray())
         outputStream.close()
         return FilenameUtils.getFilePath(uri, false).replace("file://", "")
@@ -145,31 +133,38 @@ class StorageManager(
     }
 
     fun openInputStream(uri: Uri): InputStream {
-        return appContext.contentResolver.openInputStream(uri)!!
+        return appContext.contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open input stream for $uri")
     }
 
     fun openOutputStream(uri: Uri): OutputStream {
-        return appContext.contentResolver.openOutputStream(uri)!!
+        return appContext.contentResolver.openOutputStream(uri)
+            ?: throw IOException("Unable to open output stream for $uri")
     }
 
-    fun createDocumentFile(filename: String): DocumentFile {
-        return getWorkspaceFolder().createFile("application/octet-stream", filename)!!
-    }
-
+    /**
+     * Returns an uri that is safe to use for every installation mode:
+     * readable by other processes and convertible to a real path.
+     */
     fun getUriSafe(uri: Uri): Uri {
         if (isPathWrong(uri)) {
-            return copyFileToSafFolder(uri)
+            return copyToWorkspace(uri)
         }
         return uri
     }
 
     private fun isPathWrong(uri: Uri): Boolean {
+        // Workspace files (and any plain file uri) are directly usable now
+        // that the app holds all files access.
+        if (uri.scheme == "file") {
+            return false
+        }
         val path = uri.path ?: return true
         // MIUI's file manager returns "msf:" uris, and third-party file
         // managers (eg. Material Files) or MediaStore pickers return uris
         // backed by their own providers without a SAF "/document/"
         // segment. None of them can be converted to a real path nor read
-        // by other processes, so copy the file into the app workspace.
+        // by other processes, so copy the file into the app storage.
         return path.contains("msf:") || !path.contains("/document/")
     }
 }

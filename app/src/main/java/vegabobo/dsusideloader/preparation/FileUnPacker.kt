@@ -1,7 +1,7 @@
 package vegabobo.dsusideloader.preparation
 
 import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.Job
@@ -18,9 +18,9 @@ class FileUnPacker(
     private val onProgressChange: (Float) -> Unit,
 ) {
 
-    private var finalFile: DocumentFile = storageManager.createDocumentFile(outputFile)
+    private val finalFile: File = storageManager.createWorkspaceFile(outputFile)
 
-    private var outputStream = storageManager.openOutputStream(finalFile.uri)
+    private var outputStream = storageManager.openOutputStream(Uri.fromFile(finalFile))
     private var inputStream = storageManager.openInputStream(inputFile)
     private val inputFileSize = storageManager.getFilesizeFromUri(inputFile)
 
@@ -48,8 +48,8 @@ class FileUnPacker(
         copy(inputStream, GzipCompressorOutputStream(outputStream)) {
             updateProgress(inputFileSize, it)
         }
-        val fileLength = storageManager.getFilesizeFromUri(finalFile.uri)
-        return Pair(finalFile.uri, fileLength)
+        val fileLength = storageManager.getFilesizeFromUri(Uri.fromFile(finalFile))
+        return Pair(Uri.fromFile(finalFile), fileLength)
     }
 
     fun unpack(): Pair<Uri, Long> {
@@ -65,8 +65,8 @@ class FileUnPacker(
         copy(archiveInputStream, outputStream) {
             updateProgress(inputFileSize, archiveInputStream.compressedCount)
         }
-        val fileLength = storageManager.getFilesizeFromUri(finalFile.uri)
-        return Pair(finalFile.uri, fileLength)
+        val fileLength = storageManager.getFilesizeFromUri(Uri.fromFile(finalFile))
+        return Pair(Uri.fromFile(finalFile), fileLength)
     }
 
     private fun updateProgress(fileSize: Long, readed: Long) {

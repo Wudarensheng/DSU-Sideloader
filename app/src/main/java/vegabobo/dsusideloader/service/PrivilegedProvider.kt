@@ -23,10 +23,13 @@ object PrivilegedProvider {
      *   dereferencing a null service;
      * - any exception raised inside a privileged call (dead binder, denied
      *   permission, missing system service) is caught and reported through
-     *   [onFail] instead of killing the coroutine/app.
+     *   [onFail] instead of killing the coroutine/app;
+     * - [onFinished] always runs at the end (success or failure), on the
+     *   same background scope, for follow-up work like permission checks.
      */
     fun run(
         onFail: () -> Unit = {},
+        onFinished: () -> Unit = {},
         onConnected: suspend IPrivilegedService.() -> Unit,
     ) {
         CoroutineScope(Dispatchers.IO).launch {
@@ -42,6 +45,10 @@ object PrivilegedProvider {
             } catch (e: Throwable) {
                 Log.e(tag, "Privileged service call failed: ${e.stackTraceToString()}")
                 onFail()
+            } finally {
+                runCatching(onFinished).onFailure {
+                    Log.w(tag, "onFinished callback failed: ${it.message}")
+                }
             }
         }
     }
