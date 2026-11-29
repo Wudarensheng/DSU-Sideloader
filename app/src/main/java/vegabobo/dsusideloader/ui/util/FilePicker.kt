@@ -21,13 +21,14 @@ import androidx.annotation.StringRes
  * the app with ActivityNotFoundException (or with a NullPointerException
  * inside the result callback).
  *
- * Instead, callers provide an ordered chain of candidate intents. The
- * system is first asked (PackageManager) which apps actually offer the
- * file-management interface, and the system chooser is used to connect
- * to them (no file manager is invoked directly on the happy path).
- * Direct, package-restricted launches are only a guarded last resort,
- * and when everything is exhausted an error callback is invoked, so the
- * UI shows a message instead of dying.
+ * Instead, the main path follows APatch's file selection scheme: a plain
+ * implicit ACTION_GET_CONTENT is launched after asking the system
+ * (PackageManager) which apps provide content picking, and the system
+ * itself routes the request to the file manager — no file manager is
+ * invoked directly. An explicit system chooser is the second layer, and
+ * direct, package-restricted launches are a guarded last resort; when
+ * everything is exhausted an error callback is invoked, so the UI shows
+ * a message instead of dying.
  */
 object FilePicker {
 
@@ -58,18 +59,32 @@ object FilePicker {
     }
 
     /**
-     * Ordered candidates to pick a readable file. The first (implicit)
-     * entries are handled system-mediated (query + chooser), the
-     * package-scoped ones are only ever used as last resort.
+     * Ordered candidates to pick a readable file. Primary candidate is the
+     * APatch scheme (Patches.kt SelectFileButton): a plain implicit
+     * ACTION_GET_CONTENT with a wildcard mime type — no file manager is
+     * targeted, the system itself asks which apps provide content picking
+     * and connects to one. OPEN_DOCUMENT follows for persistable-friendly
+     * backends and package-restricted launches stay as a last resort only.
      */
     fun openDocumentCandidates(mimetypes: Array<String>): List<Intent> {
         val candidates = arrayListOf<Intent>()
+        candidates += plainGetContentIntent()
         candidates += buildPickIntent(Intent.ACTION_OPEN_DOCUMENT, mimetypes)
-        candidates += buildPickIntent(Intent.ACTION_GET_CONTENT, mimetypes)
         for (client in documentsUiClients) {
+            candidates += plainGetContentIntent().setPackage(client)
             candidates += buildPickIntent(Intent.ACTION_OPEN_DOCUMENT, mimetypes).setPackage(client)
         }
         return candidates
+    }
+
+    // Same intent APatch launches: ACTION_GET_CONTENT + */*, kept minimal
+    // on purpose (no EXTRA_MIME_TYPES), since several OEM pickers mishandle
+    // mime filter extras; the file extension is validated after selection.
+    private fun plainGetContentIntent(): Intent {
+        return Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
     }
 
     /**
@@ -121,18 +136,22 @@ object FilePicker {
     /**
      * System-mediated layer: instead of invoking a file manager directly,
      * ask the system interface (PackageManager.queryIntentActivities)
-     * which apps actually provide a file-management (SAF) interface for
-     * this request, and if any exist, hand the request to the system
-     * chooser so the system connects to the file manager.
+     * which apps actually provide a file-management/content-picking
+     * interface. Only when the system reports such apps does the request
+     * get launched, so the system resolver/chooser connects to the file
+     * manager. With [viaChooser] false the request is launched bare
+     * (APatch style: implicit GET_CONTENT, system routes it); with
+     * [viaChooser] the request goes through an explicit system chooser.
      *
-     * Returns false when the system knows no file-management app, or when
-     * the system chooser itself cannot start (broken on some ROMs).
+     * Returns false when the system knows no capable app, or when the
+     * system routing component itself cannot start (broken on some ROMs).
      */
     @Suppress("DEPRECATION")
     private fun launchViaSystemPicker(
         launcher: ManagedActivityResultLauncher<Intent, ActivityResult>,
         context: Context,
         request: Intent,
+        viaChooser: Boolean,
     ): Boolean {
         val handlers = runCatching {
             context.packageManager.queryIntentActivities(
@@ -150,10 +169,12 @@ object FilePicker {
                 handlers.joinToString { it.activityInfo?.packageName ?: "unknown" },
         )
         return try {
-            launcher.launch(Intent.createChooser(request, null))
+            val toLaunch =
+                if (viaChooser) Intent.createChooser(request, null) else request
+            launcher.launch(toLaunch)
             true
         } catch (e: Throwable) {
-            Log.w(tag, "System chooser refused to start: ${e.message}")
+            Log.w(tag, "System routing refused to start (chooser=$viaChooser): ${e.message}")
             false
         }
     }
@@ -161,15 +182,18 @@ object FilePicker {
     /**
      * Tries the candidates with multiple insurance layers.
      *
-     * Layer 1 (system-mediated): for every implicit candidate, the system
-     * is asked for apps offering the file-management interface and, when
-     * they exist, the system chooser is launched to connect to them — no
-     * specific file manager is invoked directly.
+     * Layer 1 (APatch scheme, system-routed): every implicit candidate is
+     * launched as-is after the system confirms an app can serve it; the
+     * system resolver presents/starts the file manager itself.
      *
-     * Layer 2 (direct targeting, last resort): only reached when every
-     * system-mediated attempt failed (typically because the ROM ships a
-     * broken/disabled chooser while a DocumentsUI client still works);
-     * package-restricted candidates are then launched one by one.
+     * Layer 2 (system chooser): same system-mediated requests, but forced
+     * through an explicit chooser (covers ROMs where the plain resolver
+     * path misbehaves).
+     *
+     * Layer 3 (direct targeting, last resort): only reached when both
+     * system layers failed (typically a ROM with a broken/disabled
+     * resolver while a DocumentsUI client itself works); package-restricted
+     * candidates are then launched one by one, still fully guarded.
      *
      * Returns true if some file picker was launched; otherwise
      * [onNoFileManager] is invoked (no exception ever reaches the caller).
@@ -182,12 +206,14 @@ object FilePicker {
     ): Boolean {
         val packageManager = context.packageManager
 
-        for (candidate in candidates) {
-            if (!isImplicit(candidate)) {
-                continue
-            }
-            if (launchViaSystemPicker(launcher, context, candidate)) {
-                return true
+        for (viaChooser in listOf(false, true)) {
+            for (candidate in candidates) {
+                if (!isImplicit(candidate)) {
+                    continue
+                }
+                if (launchViaSystemPicker(launcher, context, candidate, viaChooser)) {
+                    return true
+                }
             }
         }
 

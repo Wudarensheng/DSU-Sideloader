@@ -499,14 +499,32 @@ class HomeViewModel @Inject constructor(
             return
         }
 
-        session.userSelection.selectedFileName = filename
-        session.userSelection.selectedFileUri = uri
-        updateInstallationCard {
-            it.copy(
-                text = filename,
-                isTextFieldEnabled = false,
-                isInstallable = true,
-            )
+        // APatch-style accessibility pre-check (Install.kt isUriAccessible):
+        // confirm the picked uri can actually be opened right away, since
+        // content providers of some apps hand out uris that are already
+        // dead by the time the installation starts.
+        viewModelScope.launch(Dispatchers.IO) {
+            val accessible = runCatching {
+                application.contentResolver.openInputStream(uri)?.use { } != null
+            }.getOrDefault(false)
+
+            if (!accessible) {
+                Log.w(tag, "Selected uri is not readable: $uri")
+                updateInstallationCard { it.copy(isError = true, isTextFieldEnabled = false) }
+                delay(2000)
+                updateInstallationCard { it.copy(isError = false, isTextFieldEnabled = true) }
+                return@launch
+            }
+
+            session.userSelection.selectedFileName = filename
+            session.userSelection.selectedFileUri = uri
+            updateInstallationCard {
+                it.copy(
+                    text = filename,
+                    isTextFieldEnabled = false,
+                    isInstallable = true,
+                )
+            }
         }
     }
 
