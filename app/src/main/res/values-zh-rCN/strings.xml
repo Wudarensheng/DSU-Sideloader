@@ -22,6 +22,8 @@
     <string name="dsu_already_installed">已安装 DSU</string>
     <string name="selected_file">选择文件</string>
     <string name="file_unsupported">不支持的文件</string>
+    <string name="no_file_manager_available">未找到兼容的文件管理器（系统 SAF 接口缺失或被禁用）。</string>
+    <string name="file_picker_invalid_result">文件管理器返回了空或无效的结果，请重试。</string>
     <string name="clear">清理</string>
     <string name="install">安装</string>
     <!-- Installation dialog -->
@@ -161,6 +163,7 @@
     <string name="installation_logs">安装日志</string>
     <string name="save_logs">保存日志</string>
     <string name="saved_logs">日志保存成功！</string>
+    <string name="save_logs_failed">无法写入所选文件，日志保存失败。</string>
     <!--
         Generic and multipurpose strings
      -->

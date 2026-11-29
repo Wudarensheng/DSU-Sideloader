@@ -209,15 +209,24 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO + installationJob) {
             session.preferences.isUnmountSdCard = readBoolPref(AppPrefs.UMOUNT_SD)
             session.preferences.useBuiltinInstaller = readBoolPref(AppPrefs.USE_BUILTIN_INSTALLER)
-            Preparation(
-                storageManager = storageManager,
-                session = session,
-                job = installationJob,
-                onStepUpdate = this@HomeViewModel::onStepUpdate,
-                onPreparationProgressUpdate = this@HomeViewModel::onPreparationProgressUpdate,
-                onCanceled = this@HomeViewModel::onClickCancelInstallationButton,
-                onPreparationFinished = this@HomeViewModel::onPreparationFinished,
-            ).invoke()
+            // Preparation touches files/uris selected through the file
+            // manager; malformed results must surface as an installation
+            // error card, never as an uncaught coroutine crash.
+            runCatching {
+                Preparation(
+                    storageManager = storageManager,
+                    session = session,
+                    job = installationJob,
+                    onStepUpdate = this@HomeViewModel::onStepUpdate,
+                    onPreparationProgressUpdate = this@HomeViewModel::onPreparationProgressUpdate,
+                    onCanceled = this@HomeViewModel::onClickCancelInstallationButton,
+                    onPreparationFinished = this@HomeViewModel::onPreparationFinished,
+                ).invoke()
+            }.onFailure {
+                if (installationJob.isCancelled) return@onFailure
+                Log.e(tag, "Preparation failed: ${it.stackTraceToString()}")
+                onInstallationError(InstallationStep.ERROR, it.message ?: it.toString())
+            }
         }
     }
 
@@ -269,7 +278,14 @@ class HomeViewModel @Inject constructor(
 
     private fun startPrivilegedInstallation() {
         updateInstallationCard { it.copy(installationStep = InstallationStep.WAITING_USER_CONFIRMATION) }
-        DsuInstallationHandler(session).startInstallation()
+        DsuInstallationHandler(
+            session = session,
+            context = application,
+            onError = { message ->
+                Log.e(tag, "Privileged DSU installation failed: $message")
+                onInstallationError(InstallationStep.ERROR, message)
+            },
+        ).startInstallation()
         if (session.isRoot() || OperationModeUtils.isReadLogsPermissionGranted(application)) {
             startLogging()
         } else {
@@ -308,9 +324,13 @@ class HomeViewModel @Inject constructor(
             "maximumAllowedForAllocation: $maximumAllowedForAllocation\n"
     }
 
-    fun saveLogs(uriToSaveLogs: Uri) {
+    fun saveLogs(uriToSaveLogs: Uri): Boolean {
         Log.d(tag, "Writing logs to: $uriToSaveLogs")
-        storageManager.writeStringToUri(uiState.value.installationLogs, uriToSaveLogs)
+        return runCatching {
+            storageManager.writeStringToUri(uiState.value.installationLogs, uriToSaveLogs)
+        }.onFailure {
+            Log.w(tag, "Unable to write logs to $uriToSaveLogs: ${it.message}")
+        }.isSuccess
     }
 
     fun onClickCancelInstallationButton() {
@@ -441,10 +461,16 @@ class HomeViewModel @Inject constructor(
     //
 
     fun takeUriPermission(uri: Uri) {
-        application.contentResolver.takePersistableUriPermission(
-            uri,
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-        )
+        // Some file managers return uris which don't support persistable
+        // permissions (or plain invalid uris); never crash on them.
+        runCatching {
+            application.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }.onFailure {
+            Log.w(tag, "Unable to persist uri permission for $uri: ${it.message}")
+        }
         viewModelScope.launch {
             if (storageManager.arePermissionsGrantedToFolder(uri.toString())) {
                 updateStringPref(AppPrefs.SAF_PATH, uri.toString()) { initialChecks() }

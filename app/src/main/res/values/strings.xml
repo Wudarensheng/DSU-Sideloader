@@ -30,6 +30,8 @@
 
     <string name="selected_file">Selected file</string>
     <string name="file_unsupported">Unsupported file</string>
+    <string name="no_file_manager_available">No compatible file manager found (system SAF interface missing or disabled).</string>
+    <string name="file_picker_invalid_result">File manager returned an empty or invalid result, please try again.</string>
 
     <string name="clear">Clear</string>
     <string name="install">Install</string>
@@ -220,6 +222,7 @@
     <string name="installation_logs">Installation logs</string>
     <string name="save_logs">Save logs</string>
     <string name="saved_logs">Logs saved!</string>
+    <string name="save_logs_failed">Failed to save logs into the selected file.</string>
 
     <!--
         Generic and multipurpose strings

@@ -9,47 +9,71 @@ import vegabobo.dsusideloader.IPrivilegedService
 
 object PrivilegedProvider {
 
-    private val tag = this.javaClass.simpleName
+    private val tag = "PrivilegedProvider"
+    private val defaultTimeoutMs = 20000
 
     var connection = Connection()
 
+    /**
+     * Runs [onConnected] over the privileged interface.
+     *
+     * Insurance layers (previously any of these crashed the app):
+     * - if the service interface never becomes available, [onFail] is invoked;
+     * - if the binder dies between checks, [onFail] is invoked instead of
+     *   dereferencing a null service;
+     * - any exception raised inside a privileged call (dead binder, denied
+     *   permission, missing system service) is caught and reported through
+     *   [onFail] instead of killing the coroutine/app.
+     */
     fun run(
         onFail: () -> Unit = {},
         onConnected: suspend IPrivilegedService.() -> Unit,
     ) {
-        fun service() = this.connection.SERVICE!!
         CoroutineScope(Dispatchers.IO).launch {
-            if (isConnected()) {
-                onConnected(service())
-                return@launch
-            }
-            var timeout = 0
-            while (!isConnected()) {
-                timeout += 1000
-                if (timeout > 20000) {
+            try {
+                val service = awaitService()
+                if (service == null) {
                     Log.e(tag, "Service unavailable.")
                     onFail()
                     return@launch
                 }
-                delay(1000)
-                Log.d(tag, "Service unavailable, checking again in 1s.. [${timeout / 1000}s/20s]")
+                Log.d(tag, "IPrivilegedService available, uid: ${service.uid}")
+                onConnected(service)
+            } catch (e: Throwable) {
+                Log.e(tag, "Privileged service call failed: ${e.stackTraceToString()}")
+                onFail()
             }
-            Log.d(tag, "IPrivilegedService available, uid: ${service().uid}")
-            onConnected(service())
         }
     }
 
-    // Blocking
-    fun getService(): IPrivilegedService {
+    private suspend fun awaitService(timeoutMs: Int = defaultTimeoutMs): IPrivilegedService? {
         var timeout = 0
         while (!isConnected()) {
             timeout += 1000
-            if (timeout > 20000) {
+            if (timeout > timeoutMs) {
+                return null
+            }
+            Log.d(tag, "Service unavailable, checking again in 1s.. [${timeout / 1000}s/${timeoutMs / 1000}s]")
+            delay(1000)
+        }
+        return this.connection.SERVICE
+    }
+
+    // Blocking, only for background threads; prefer run(onFail, onConnected)
+    fun getService(): IPrivilegedService {
+        val service = connection.SERVICE
+        if (service != null) {
+            return service
+        }
+        var timeout = 0
+        while (!isConnected()) {
+            timeout += 1000
+            if (timeout > defaultTimeoutMs) {
                 throw Exception("Service unavailable.")
             }
             Thread.sleep(1000)
         }
-        return this.connection.SERVICE!!
+        return this.connection.SERVICE ?: throw Exception("Service unavailable.")
     }
 
     // Blocking

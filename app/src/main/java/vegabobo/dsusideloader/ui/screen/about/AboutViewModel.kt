@@ -125,7 +125,11 @@ class AboutViewModel @Inject constructor(
             intent.setDataAndType(apkUri, "application/vnd.android.package-archive")
             intent.flags += Intent.FLAG_ACTIVITY_NEW_TASK
             intent.flags += Intent.FLAG_GRANT_READ_URI_PERMISSION
-            application.startActivity(intent)
+            // If the system exposes no package installer interface (stripped
+            // ROMs), launching it must not crash the app; the downloaded apk
+            // simply stays available in the app files folder.
+            runCatching { application.startActivity(intent) }
+                .onFailure { Log.w(tag, "Unable to launch installer: ${it.message}") }
         }
     }
 

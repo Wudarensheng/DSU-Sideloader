@@ -1,6 +1,5 @@
 package vegabobo.dsusideloader.ui.sdialogs
 
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Row
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -18,21 +18,32 @@ import vegabobo.dsusideloader.R
 import vegabobo.dsusideloader.ui.cards.LogcatCard
 import vegabobo.dsusideloader.ui.components.CustomBottomSheet
 import vegabobo.dsusideloader.ui.components.buttons.PrimaryButton
+import vegabobo.dsusideloader.ui.util.FilePicker
 import vegabobo.dsusideloader.ui.util.launcherAcResult
 
 @Composable
 fun ViewLogsBottomSheet(
     logs: String,
-    onClickSaveLogs: (Uri) -> Unit,
+    onClickSaveLogs: (Uri) -> Boolean,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val logsSavedText = stringResource(id = R.string.saved_logs)
-
-    val saveLogsResult = launcherAcResult {
-        onClickSaveLogs(it)
-        Toast.makeText(context, logsSavedText, Toast.LENGTH_SHORT).show()
+    val saveLogsFailedText = stringResource(id = R.string.save_logs_failed)
+    val createDocumentCandidates = remember {
+        FilePicker.createDocumentCandidates("logs", "text/plain")
     }
+
+    val saveLogsResult = launcherAcResult(
+        result = {
+            if (onClickSaveLogs(it)) {
+                Toast.makeText(context, logsSavedText, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, saveLogsFailedText, Toast.LENGTH_SHORT).show()
+            }
+        },
+        onInvalidResult = { FilePicker.toast(context, R.string.file_picker_invalid_result) },
+    )
 
     CustomBottomSheet(
         title = stringResource(id = R.string.installation_logs),
@@ -49,11 +60,13 @@ fun ViewLogsBottomSheet(
             PrimaryButton(
                 text = stringResource(id = R.string.save_logs),
                 onClick = {
-                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    intent.addCategory(Intent.CATEGORY_OPENABLE)
-                    intent.type = "text/plain"
-                    intent.putExtra(Intent.EXTRA_TITLE, "logs")
-                    saveLogsResult.launch(intent)
+                    FilePicker.launch(
+                        launcher = saveLogsResult,
+                        context = context,
+                        candidates = createDocumentCandidates,
+                    ) {
+                        FilePicker.toast(context, R.string.no_file_manager_available)
+                    }
                 },
             )
         }

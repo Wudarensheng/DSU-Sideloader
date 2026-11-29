@@ -16,6 +16,31 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!--
+        Package visibility (Android 11+): required so the file-manager
+        fallback chain can resolve which SAF interfaces actually exist
+        before launching them (avoiding crashes on ROMs without one).
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.CREATE_DOCUMENT" />
+        </intent>
+        <package android:name="com.android.documentsui" />
+        <package android:name="com.google.android.documentsui" />
+        <package android:name="com.android.filemanager" />
+        <package android:name="com.miui.filemanager" />
+        <package android:name="com.android.dynsystem" />
+    </queries>
+
     <application
         android:name=".DSUSideloaderApplication"
         android:allowBackup="true"
