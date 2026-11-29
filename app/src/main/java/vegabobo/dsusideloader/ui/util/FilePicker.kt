@@ -3,6 +3,7 @@ package vegabobo.dsusideloader.ui.util
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
@@ -20,10 +21,13 @@ import androidx.annotation.StringRes
  * the app with ActivityNotFoundException (or with a NullPointerException
  * inside the result callback).
  *
- * Instead, callers provide an ordered chain of candidate intents. Each
- * candidate is only used if it actually resolves on the device, every
- * launch attempt is guarded, and when all candidates are exhausted an
- * error callback is invoked, so the UI shows a message instead of dying.
+ * Instead, callers provide an ordered chain of candidate intents. The
+ * system is first asked (PackageManager) which apps actually offer the
+ * file-management interface, and the system chooser is used to connect
+ * to them (no file manager is invoked directly on the happy path).
+ * Direct, package-restricted launches are only a guarded last resort,
+ * and when everything is exhausted an error callback is invoked, so the
+ * UI shows a message instead of dying.
  */
 object FilePicker {
 
@@ -54,9 +58,9 @@ object FilePicker {
     }
 
     /**
-     * Ordered candidates to pick a readable file:
-     * ACTION_OPEN_DOCUMENT -> ACTION_GET_CONTENT (some OEM file managers
-     * only implement the latter) -> explicit documentsui package targets.
+     * Ordered candidates to pick a readable file. The first (implicit)
+     * entries are handled system-mediated (query + chooser), the
+     * package-scoped ones are only ever used as last resort.
      */
     fun openDocumentCandidates(mimetypes: Array<String>): List<Intent> {
         val candidates = arrayListOf<Intent>()
@@ -105,14 +109,8 @@ object FilePicker {
         }
     }
 
-    // System chooser is preferred for implicit intents (better UX and it
-    // shows every handler the user installed); package-restricted
-    // candidates are launched directly.
-    private fun wrapInChooserIfImplicit(intent: Intent): Intent {
-        if (intent.component != null || intent.`package` != null) {
-            return intent
-        }
-        return Intent.createChooser(intent, null)
+    private fun isImplicit(intent: Intent): Boolean {
+        return intent.component == null && intent.`package` == null
     }
 
     private fun describe(intent: Intent): String {
@@ -121,13 +119,60 @@ object FilePicker {
     }
 
     /**
-     * Tries to launch the candidates in order. Implicit candidates are
-     * wrapped in a system chooser (better UX, and it hides which backend
-     * answered), package-restricted candidates are launched directly.
+     * System-mediated layer: instead of invoking a file manager directly,
+     * ask the system interface (PackageManager.queryIntentActivities)
+     * which apps actually provide a file-management (SAF) interface for
+     * this request, and if any exist, hand the request to the system
+     * chooser so the system connects to the file manager.
      *
-     * Returns true if some file picker was launched; if every candidate
-     * fails/unresolvable, [onNoFileManager] is invoked and false returned
-     * (no exception ever reaches the caller).
+     * Returns false when the system knows no file-management app, or when
+     * the system chooser itself cannot start (broken on some ROMs).
+     */
+    @Suppress("DEPRECATION")
+    private fun launchViaSystemPicker(
+        launcher: ManagedActivityResultLauncher<Intent, ActivityResult>,
+        context: Context,
+        request: Intent,
+    ): Boolean {
+        val handlers = runCatching {
+            context.packageManager.queryIntentActivities(
+                request,
+                PackageManager.MATCH_DEFAULT_ONLY,
+            )
+        }.getOrNull()
+        if (handlers.isNullOrEmpty()) {
+            Log.d(tag, "System reports no file-management app for: ${describe(request)}")
+            return false
+        }
+        Log.d(
+            tag,
+            "System file-management providers found: " +
+                handlers.joinToString { it.activityInfo?.packageName ?: "unknown" },
+        )
+        return try {
+            launcher.launch(Intent.createChooser(request, null))
+            true
+        } catch (e: Throwable) {
+            Log.w(tag, "System chooser refused to start: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Tries the candidates with multiple insurance layers.
+     *
+     * Layer 1 (system-mediated): for every implicit candidate, the system
+     * is asked for apps offering the file-management interface and, when
+     * they exist, the system chooser is launched to connect to them — no
+     * specific file manager is invoked directly.
+     *
+     * Layer 2 (direct targeting, last resort): only reached when every
+     * system-mediated attempt failed (typically because the ROM ships a
+     * broken/disabled chooser while a DocumentsUI client still works);
+     * package-restricted candidates are then launched one by one.
+     *
+     * Returns true if some file picker was launched; otherwise
+     * [onNoFileManager] is invoked (no exception ever reaches the caller).
      */
     fun launch(
         launcher: ManagedActivityResultLauncher<Intent, ActivityResult>,
@@ -136,14 +181,26 @@ object FilePicker {
         onNoFileManager: () -> Unit,
     ): Boolean {
         val packageManager = context.packageManager
+
         for (candidate in candidates) {
+            if (!isImplicit(candidate)) {
+                continue
+            }
+            if (launchViaSystemPicker(launcher, context, candidate)) {
+                return true
+            }
+        }
+
+        for (candidate in candidates) {
+            if (isImplicit(candidate)) {
+                continue
+            }
             if (candidate.resolveActivity(packageManager) == null) {
                 Log.d(tag, "No handler available for: ${describe(candidate)}")
                 continue
             }
-            val toLaunch = wrapInChooserIfImplicit(candidate)
             try {
-                launcher.launch(toLaunch)
+                launcher.launch(candidate)
                 return true
             } catch (e: ActivityNotFoundException) {
                 Log.w(tag, "Activity not found for: ${describe(candidate)}")
@@ -151,6 +208,7 @@ object FilePicker {
                 Log.w(tag, "Unable to launch: ${describe(candidate)} (${e.message})")
             }
         }
+
         Log.e(tag, "Every file picker candidate failed, no SAF interface available.")
         onNoFileManager()
         return false
