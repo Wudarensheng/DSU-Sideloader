@@ -109,6 +109,11 @@ object FilePicker {
         return Intent.createChooser(intent, null)
     }
 
+    private fun describe(intent: Intent): String {
+        val target = intent.component ?: intent.`package` ?: "implicit"
+        return "${intent.action} [$target]"
+    }
+
     /**
      * Tries to launch the candidates in order. Implicit candidates are
      * wrapped in a system chooser (better UX, and it hides which backend
@@ -127,7 +132,7 @@ object FilePicker {
         val packageManager = context.packageManager
         for (candidate in candidates) {
             if (candidate.resolveActivity(packageManager) == null) {
-                Log.d(tag, "No handler available for: ${candidate.toShortString()}")
+                Log.d(tag, "No handler available for: ${describe(candidate)}")
                 continue
             }
             val toLaunch = wrapInChooserIfImplicit(candidate)
@@ -135,9 +140,9 @@ object FilePicker {
                 launcher.launch(toLaunch)
                 return true
             } catch (e: ActivityNotFoundException) {
-                Log.w(tag, "Activity not found for: ${candidate.toShortString()}")
+                Log.w(tag, "Activity not found for: ${describe(candidate)}")
             } catch (e: Throwable) {
-                Log.w(tag, "Unable to launch: ${candidate.toShortString()} (${e.message})")
+                Log.w(tag, "Unable to launch: ${describe(candidate)} (${e.message})")
             }
         }
         Log.e(tag, "Every file picker candidate failed, no SAF interface available.")
